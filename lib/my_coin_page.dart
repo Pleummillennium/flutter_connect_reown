@@ -57,7 +57,10 @@ class _MyCoinPageState extends State<MyCoinPage> {
   ReownAppKitModal? _appKitModal;
   bool _isInitialized = false;
   bool _isWalletConnected = false;
+  bool _isModalOpen = false;
+  bool _isSigning = false;
   String? _walletAddress;
+  String? _signature;
   BigInt _externalBalance = BigInt.zero;
   Web3Client? _web3client;
 
@@ -120,15 +123,34 @@ class _MyCoinPageState extends State<MyCoinPage> {
   void _onModalUpdate() {
     final isConnected = _appKitModal?.isConnected ?? false;
     final address = _getWalletAddress();
+    
+    debugPrint('Modal Update: isConnected=$isConnected, address=$address, _isModalOpen=$_isModalOpen');
 
-    if (isConnected != _isWalletConnected) {
+    if (isConnected != _isWalletConnected || address != _walletAddress) {
       setState(() {
         _isWalletConnected = isConnected;
         _walletAddress = address;
       });
 
+      // Close modal and trigger signing ONLY when both connected AND address is available
+      if (isConnected && address != null && _isModalOpen) {
+        debugPrint('Triggering automatic signing flow...');
+        _isModalOpen = false; // Mark as handled
+        Navigator.of(context).pop();
+        
+        // Automatically trigger signing after modal closes
+        Future.delayed(const Duration(milliseconds: 500), () {
+          _signMessage();
+        });
+      }
+
       if (isConnected && address != null) {
         _fetchBalance(address);
+      } else if (!isConnected) {
+        setState(() {
+          _externalBalance = BigInt.zero;
+          _signature = null; // Clear signature on disconnect
+        });
       }
     }
   }
@@ -167,6 +189,69 @@ class _MyCoinPageState extends State<MyCoinPage> {
     }
   }
 
+  Future<void> _signMessage() async {
+    if (_isSigning || !_isWalletConnected || _walletAddress == null || _appKitModal == null) {
+      if (!_isSigning && !_isWalletConnected) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Please connect your wallet first')),
+        );
+      }
+      return;
+    }
+
+    _isSigning = true;
+    try {
+      final message = 'Confirming connection to RBH Coin at ${DateTime.now().toIso8601String()}';
+      final session = _appKitModal!.session;
+      if (session == null) {
+        debugPrint('Sign error: session is null');
+        return;
+      }
+      
+      // Use personal_sign method
+      final signature = await _appKitModal!.request(
+        topic: session.topic,
+        chainId: 'eip155:33139', // ApeChain
+        request: SessionRequestParams(
+          method: 'personal_sign',
+          params: [
+            message,
+            _walletAddress,
+          ],
+        ),
+      );
+
+      if (mounted) {
+        setState(() {
+          _signature = signature.toString();
+        });
+        showDialog(
+          context: context,
+          builder: (context) => AlertDialog(
+            title: const Text('Signature Successful'),
+            content: SingleChildScrollView(
+              child: SelectableText('Signature:\n$signature'),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context),
+                child: const Text('OK'),
+              ),
+            ],
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Signing failed: $e')),
+        );
+      }
+    } finally {
+      _isSigning = false;
+    }
+  }
+
   Future<void> _connectWallet() async {
     if (_appKitModal == null) return;
 
@@ -180,6 +265,7 @@ class _MyCoinPageState extends State<MyCoinPage> {
       explorerService.search(query: null);
       widgetStack.clear();
       
+      _isModalOpen = true;
       await showDialog(
         context: context,
         useSafeArea: true,
@@ -227,6 +313,7 @@ class _MyCoinPageState extends State<MyCoinPage> {
           );
         },
       );
+      _isModalOpen = false;
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -618,15 +705,57 @@ class _MyCoinPageState extends State<MyCoinPage> {
     return Row(
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
       children: [
-        const Text(
-          'External Wallet',
-          style: TextStyle(
-            fontSize: 14,
-            color: AppColors.textSecondary,
-          ),
+        Row(
+          children: [
+            const Text(
+              'External Wallet',
+              style: TextStyle(
+                fontSize: 14,
+                color: AppColors.textSecondary,
+              ),
+            ),
+            if (_signature != null)
+              Padding(
+                padding: const EdgeInsets.only(left: 6),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                  decoration: BoxDecoration(
+                    color: Colors.green.withOpacity(0.1),
+                    borderRadius: BorderRadius.circular(4),
+                    border: Border.all(color: Colors.green.withOpacity(0.5)),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(Icons.check_circle, size: 10, color: Colors.green),
+                      const SizedBox(width: 4),
+                      Text(
+                        'Verified',
+                        style: TextStyle(
+                          fontSize: 9,
+                          fontWeight: FontWeight.bold,
+                          color: Colors.green.shade700,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+          ],
         ),
         Row(
           children: [
+            if (_isWalletConnected && _walletAddress != null)
+              Padding(
+                padding: const EdgeInsets.only(right: 8),
+                child: Text(
+                  '${_walletAddress!.substring(0, 4)}...${_walletAddress!.substring(_walletAddress!.length - 4)}',
+                  style: const TextStyle(
+                    fontSize: 12,
+                    color: AppColors.textSecondary,
+                  ),
+                ),
+              ),
             Text(
               _isWalletConnected 
                   ? balanceInEther.toStringAsFixed(4)
@@ -639,9 +768,11 @@ class _MyCoinPageState extends State<MyCoinPage> {
             ),
             const SizedBox(width: 8),
             GestureDetector(
-              onTap: _connectWallet,
+              onTap: _isWalletConnected 
+                  ? () => _appKitModal?.disconnect()
+                  : _connectWallet,
               child: Text(
-                _isWalletConnected ? 'Connected' : 'Connect Wallet',
+                _isWalletConnected ? 'Disconnect' : 'Connect Wallet',
                 style: const TextStyle(
                   fontSize: 14,
                   fontWeight: FontWeight.w500,
