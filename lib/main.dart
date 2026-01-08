@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:reown_appkit/reown_appkit.dart';
+import 'my_coin_page.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:intl/intl.dart';
 import 'package:http/http.dart' as http;
@@ -23,7 +24,7 @@ class MyApp extends StatelessWidget {
         colorScheme: ColorScheme.fromSeed(seedColor: Colors.blue),
         useMaterial3: true,
       ),
-      home: const WalletPage(),
+      home: const MyCoinPage(),
     );
   }
 }
@@ -1109,9 +1110,31 @@ Issued At: $issuedAt''';
                 const SizedBox(width: 12),
                 Expanded(
                   child: _buildActionButton(
+                    icon: Icons.monetization_on,
+                    label: 'My Coin',
+                    color: Colors.purple,
+                    onTap: () {
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (context) => MyCoinPage(
+                            isWalletConnected: true,
+                            walletAddress: address,
+                            externalWalletBalance: EtherAmount.fromBigInt(EtherUnit.wei, _balance).getValueInUnit(EtherUnit.ether),
+                            onConnectWallet: _connectWallet,
+                            onBack: () => Navigator.pop(context),
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: _buildActionButton(
                     icon: Icons.shopping_bag,
                     label: 'Buy',
-                    color: Colors.purple,
+                    color: Colors.orange,
                     onTap: () async {
                       final uri = Uri.parse('https://apechain.com/bridge');
                       try {
